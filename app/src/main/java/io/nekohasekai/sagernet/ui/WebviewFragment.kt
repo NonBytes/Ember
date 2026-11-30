@@ -35,8 +35,13 @@ class WebviewFragment : ToolbarFragment(R.layout.layout_webview), Toolbar.OnMenu
         // webview
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         mWebView = binding.webview
+        mWebView.setBackgroundColor(0xFF0B0B0E.toInt())
         mWebView.settings.domStorageEnabled = true
         mWebView.settings.javaScriptEnabled = true
+        if (DataStore.yacdURL.contains("127.0.0.1") || DataStore.yacdURL.contains("localhost")) {
+            mWebView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            mWebView.clearCache(true)
+        }
         mWebView.webViewClient = object : WebViewClient() {
             override fun onReceivedError(
                 view: WebView?, request: WebResourceRequest?, error: WebResourceError?
@@ -46,6 +51,17 @@ class WebviewFragment : ToolbarFragment(R.layout.layout_webview), Toolbar.OnMenu
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                view?.evaluateJavascript(
+                    """(function(){
+                        if(!document.getElementById('ember-chart-fix')){
+                            var s=document.createElement('style');
+                            s.id='ember-chart-fix';
+                            s.textContent='canvas[id^="chart-"]{width:70px!important;height:36px!important;max-width:70px!important;max-height:36px!important;display:block!important;}';
+                            document.head&&document.head.appendChild(s);
+                        }
+                    })();""".trimIndent(),
+                    null
+                )
             }
         }
         mWebView.loadUrl(DataStore.yacdURL)

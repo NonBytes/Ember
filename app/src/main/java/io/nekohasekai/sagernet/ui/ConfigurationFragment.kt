@@ -442,6 +442,19 @@ class ConfigurationFragment @JvmOverloads constructor(
         view.findViewById<View>(R.id.connect_cta)?.setOnClickListener {
             (activity as? MainActivity)?.toggleConnection()
         }
+        view.findViewById<View>(R.id.featured_edit)?.apply {
+            isGone = select
+            setOnClickListener { btn ->
+                val ctx = btn.context
+                runOnDefaultDispatcher {
+                    val profile = ProfileManager.getProfile(DataStore.selectedProxy) ?: return@runOnDefaultDispatcher
+                    val isSub = SagerDatabase.groupDao.getById(profile.groupId)?.type == GroupType.SUBSCRIPTION
+                    onMainDispatcher {
+                        ctx.startActivity(profile.settingIntent(ctx, isSub))
+                    }
+                }
+            }
+        }
         val testClick: (View) -> Unit = {
             if (DataStore.serviceState.connected) {
                 testProxyConnection(auto = false)
@@ -1305,7 +1318,15 @@ class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun onUpdated(data: TrafficData) = Unit
 
-        override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) = Unit
+        override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) {
+            if (profile.id == DataStore.selectedProxy) {
+                onMainDispatcher {
+                    proxyTestStatus = ProxyTestStatus.IDLE
+                    lastTestError = null
+                    refreshFeatured()
+                }
+            }
+        }
 
         override suspend fun onRemoved(groupId: Long, profileId: Long) {
             val group = groupList.find { it.id == groupId } ?: return
@@ -1892,7 +1913,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                     val started =
                         selected && DataStore.serviceState.started && DataStore.currentProfile == proxyEntity.id
                     onMainDispatcher {
-                        editButton.isEnabled = !started
+                        editButton.isEnabled = true
                         removeButton.isEnabled = !started
                         // Flame outline + warmer gradient mark the active server.
                         (view as? com.google.android.material.card.MaterialCardView)?.apply {

@@ -141,10 +141,11 @@ abstract class ProfileSettingsActivity<T : AbstractBean>(
                 finish()
                 return
             }
-            if (proxyEntity!!.id == DataStore.selectedProxy) {
-                SagerNet.stopService()
-            }
+            val wasSelected = proxyEntity!!.id == DataStore.selectedProxy
             ProfileManager.updateProfile(proxyEntity!!.apply { (requireBean() as T).serialize() })
+            if (wasSelected && DataStore.serviceState.canStop) {
+                SagerNet.reloadService()
+            }
         }
         finish()
 
