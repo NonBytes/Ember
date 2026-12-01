@@ -1,0 +1,4 @@
+name: "Ember CodeQL Config"
+paths-ignore:
+  - "libcore/gomobile/**"
+  - "libcore/.build/**"
