@@ -1,0 +1,124 @@
+name: "CodeQL"
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '25 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: java-kotlin
+            build-mode: manual
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Cache libcore.aar for CodeQL
+        if: matrix.language == 'java-kotlin'
+        id: libcore-cache
+        uses: actions/cache@v4
+        with:
+          path: app/libs/libcore.aar
+          key: codeql-libcore-v1-${{ hashFiles('libcore/**', 'buildScript/**') }}
+
+      - name: Set up Go for libcore
+        if: matrix.language == 'go' || (matrix.language == 'java-kotlin' && steps.libcore-cache.outputs.cache-hit != 'true')
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.6'
+
+      - name: Fetch Go upstream dependencies (sing-box & libneko)
+        if: matrix.language == 'go' || (matrix.language == 'java-kotlin' && steps.libcore-cache.outputs.cache-hit != 'true')
+        run: |
+          source buildScript/lib/core/get_source_env.sh
+          pushd ..
+          if [ ! -d "sing-box" ]; then
+            git init sing-box
+            git -C sing-box remote add origin https://github.com/MatsuriDayo/sing-box.git
+            git -C sing-box fetch --depth 1 origin "$COMMIT_SING_BOX"
+            git -C sing-box checkout FETCH_HEAD
+          fi
+          if [ ! -d "libneko" ]; then
+            git init libneko
+            git -C libneko remote add origin https://github.com/MatsuriDayo/libneko.git
+            git -C libneko fetch --depth 1 origin "$COMMIT_LIBNEKO"
+            git -C libneko checkout FETCH_HEAD
+          fi
+          popd
+        shell: bash
+
+      - name: Build libcore.aar stub for Android compilation
+        if: matrix.language == 'java-kotlin' && steps.libcore-cache.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "${ANDROID_HOME}"/ndk/* | tail -n1)}"
+          export NDK="$ANDROID_NDK_HOME"
+          source buildScript/init/env.sh
+          export CGO_ENABLED=1
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          mkdir -p app/libs
+          pushd libcore
+          ./init.sh
+          GOBIND=gobind-matsuri "$(go env GOPATH)/bin/gomobile-matsuri" bind \
+            -target=android/arm64 \
+            -androidapi 21 \
+            -trimpath \
+            -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384' \
+            -tags='with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api' \
+            -o ../app/libs/libcore.aar .
+          rm -f libcore-sources.jar
+          popd
+        shell: bash
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Autobuild
+        if: matrix.build-mode == 'autobuild'
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Build Android Kotlin and Java sources
+        if: matrix.language == 'java-kotlin'
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          ./gradlew --no-daemon :app:compileOssDebugKotlin :app:compileOssDebugJavaWithJavac
+        shell: bash
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
