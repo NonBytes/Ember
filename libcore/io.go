@@ -2,13 +2,15 @@ package libcore
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"os"
-        "path/filepath"
+	"path/filepath"
+	"strings"
 
-	"github.com/ulikunitz/xz"
 	"github.com/sagernet/sing/common"
-        E "github.com/sagernet/sing/common/exceptions"
+	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/ulikunitz/xz"
 )
 
 func Unxz(archive string, path string) error {
@@ -38,13 +40,30 @@ func Unzip(archive string, path string) error {
 	}
 	defer r.Close()
 
-	err = os.MkdirAll(path, os.ModePerm)
+	destDir, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
 
+	err = os.MkdirAll(destDir, os.ModePerm)
+	if err != nil {
+		return err
+	}
+
+	destPrefix := destDir + string(os.PathSeparator)
+
 	for _, file := range r.File {
-		filePath := filepath.Join(path, file.Name)
+		if strings.Contains(file.Name, "..") {
+			return fmt.Errorf("illegal file path in zip: %s", file.Name)
+		}
+
+		filePath, err := filepath.Abs(filepath.Join(destDir, file.Name))
+		if err != nil {
+			return err
+		}
+		if filePath != destDir && !strings.HasPrefix(filePath, destPrefix) {
+			return fmt.Errorf("illegal file path outside destination: %s", file.Name)
+		}
 
 		if file.FileInfo().IsDir() {
 			err = os.MkdirAll(filePath, os.ModePerm)
@@ -52,6 +71,10 @@ func Unzip(archive string, path string) error {
 				return err
 			}
 			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(filePath), os.ModePerm); err != nil {
+			return err
 		}
 
 		newFile, err := os.Create(filePath)
